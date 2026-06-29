@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Upskeler — Free AI Image Upscaler</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23171717'/><text x='50' y='38' font-family='Inter,sans-serif' font-size='26' font-weight='700' fill='white' text-anchor='middle'>4x</text><path d='M28 55 L50 73 L72 55' stroke='%233b82f6' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  </head>
+  <body>
+    <div id="app">
+      <main class="container">
+        <header class="header">
+          <h1 class="logo">Upskeler <span class="by-credit">by syafiq</span></h1>
+          <p class="tagline">Enhance your images with AI — completely free</p>
+          <p class="model-status" id="modelStatus">
+            <svg class="spinner-sm" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="32"/>
+            </svg>
+            Loading AI model…
+          </p>
+        </header>
+
+        <!-- Upload area -->
+        <section class="upload-area" id="dropZone">
+          <div class="upload-content">
+            <svg class="upload-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <p class="upload-text">Drop images here or <span class="upload-link">browse</span></p>
+            <p class="upload-hint">Supports JPG, PNG, WebP — up to 4 MB each — select multiple files</p>
+          </div>
+          <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp" multiple hidden />
+        </section>
+
+        <!-- Image queue -->
+        <section class="queue-section hidden" id="queueSection">
+          <div class="queue-header">
+            <span class="queue-title" id="queueTitle">0 images selected</span>
+            <div class="queue-actions">
+              <button class="queue-action-btn" id="addMoreBtn">+ Add more</button>
+              <button class="queue-action-btn danger" id="clearQueueBtn">Clear all</button>
+            </div>
+          </div>
+          <div class="queue-list" id="queueList"></div>
+          <div class="queue-footer">
+            <div class="scale-selector">
+              <label class="scale-label">Scale</label>
+              <div class="scale-buttons" id="scaleButtons">
+                <button class="scale-btn active" data-scale="2">2×</button>
+                <button class="scale-btn" data-scale="4">4×</button>
+              </div>
+            </div>
+            <button class="upscale-btn" id="upscaleBtn">
+              <span class="btn-text">Upscale All</span>
+              <span class="btn-loader hidden">
+                <svg class="spinner" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="32"/>
+                </svg>
+                <span class="btn-loader-text">Processing…</span>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Batch progress -->
+        <div class="batch-progress hidden" id="batchProgress">
+          <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <span class="progress-text" id="progressText">0 / 0</span>
+        </div>
+
+        <!-- Results grid -->
+        <section class="results-section hidden" id="resultsSection">
+          <div class="results-header">
+            <span class="results-title">Results</span>
+            <div class="results-actions">
+              <button class="download-all-btn" id="downloadAllBtn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                Download All
+              </button>
+              <button class="reset-btn" id="resetBtn">New images</button>
+            </div>
+          </div>
+          <div class="results-grid" id="resultsGrid"></div>
+        </section>
+
+        <div class="error hidden" id="error"></div>
+      </main>
+
+      <!-- Comparison slider modal -->
+      <div class="compare-overlay hidden" id="compareOverlay">
+        <div class="compare-modal">
+          <div class="compare-header">
+            <span class="compare-title" id="compareTitle">Compare</span>
+            <button class="compare-close" id="compareClose">×</button>
+          </div>
+          <div class="compare-container" id="compareContainer">
+            <img class="compare-img compare-img-after" id="compareAfter" alt="Upscaled" />
+            <img class="compare-img compare-img-before" id="compareBefore" alt="Original" />
+            <div class="compare-handle" id="compareHandle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </div>
+            <span class="compare-label compare-label-left">Original</span>
+            <span class="compare-label compare-label-right">Upscaled</span>
+            <span class="compare-zoom-hint" id="compareZoomHint">🔍 Zoom in to see detail</span>
+            <div class="compare-zoom-bar">
+              <span class="compare-zoom-label">🔍</span>
+              <input type="range" id="compareZoom" min="100" max="500" value="100" class="compare-zoom-slider" />
+              <span class="compare-zoom-value" id="compareZoomValue">100%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="footer">
+        <p>All processing happens in your browser — no uploads, no tracking</p>
+        <p class="support-label">Support me</p>
+        <div class="support-links">
+          <a href="https://www.buymeacoffee.com/syfxdesignt" target="_blank" rel="noopener" class="support-btn">
+            <img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=syfxdesignt&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" />
+          </a>
+          <button class="tng-btn" id="tngBtn" title="Touch 'n Go eWallet">
+            <img src="https://brandlogovector.com/wp-content/uploads/2021/10/Touch-n-Go-Ewallet-Logo.png" alt="TNG eWallet" class="tng-icon" />
+            Touch 'n Go
+          </button>
+          <div class="tng-number hidden" id="tngNumber">
+            <span class="tng-number-text" id="tngNumberText">131853354999</span>
+            <span class="tng-copied" id="tngCopied">Copied!</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
