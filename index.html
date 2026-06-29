@@ -97,36 +97,6 @@
         <div class="error hidden" id="error"></div>
       </main>
 
-      <!-- Comparison slider modal -->
-      <div class="compare-overlay hidden" id="compareOverlay">
-        <div class="compare-modal">
-          <div class="compare-header">
-            <span class="compare-title" id="compareTitle">Compare</span>
-            <button class="compare-close" id="compareClose">×</button>
-          </div>
-          <div class="compare-container" id="compareContainer">
-            <img class="compare-img compare-img-after" id="compareAfter" alt="Upscaled" />
-            <img class="compare-img compare-img-before" id="compareBefore" alt="Original" />
-            <div class="compare-handle" id="compareHandle">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="15 18 9 12 15 6"/>
-              </svg>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="9 18 15 12 9 6"/>
-              </svg>
-            </div>
-            <span class="compare-label compare-label-left">Original</span>
-            <span class="compare-label compare-label-right">Upscaled</span>
-            <span class="compare-zoom-hint" id="compareZoomHint">🔍 Zoom in to see detail</span>
-            <div class="compare-zoom-bar">
-              <span class="compare-zoom-label">🔍</span>
-              <input type="range" id="compareZoom" min="100" max="500" value="100" class="compare-zoom-slider" />
-              <span class="compare-zoom-value" id="compareZoomValue">100%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <footer class="footer">
         <p>All processing happens in your browser — no uploads, no tracking</p>
         <p class="support-label">Support me</p>

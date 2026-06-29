@@ -123,17 +123,23 @@ function renderResults() {
   doneItems.forEach((item) => {
     const card = document.createElement('div');
     card.className = 'result-card';
-    const baseName = item.file.name.replace(/\.[^.]+$/, '');
     card.innerHTML = `
-      <div class="result-thumb-wrapper">
-        <img src="${item.resultSrc}" alt="${item.file.name}" />
+      <div class="result-compare">
+        <div class="result-side">
+          <span class="result-side-label">Original</span>
+          <img src="${item.dataUrl}" alt="Original" />
+        </div>
+        <div class="result-side">
+          <span class="result-side-label">Upscaled</span>
+          <img src="${item.resultSrc}" alt="Upscaled" />
+        </div>
       </div>
       <div class="result-info">
         <div>
           <div class="result-name" title="${item.file.name}">${item.file.name}</div>
           <div class="result-dims">${item.originalWidth}×${item.originalHeight} → ${item.upscaledWidth ?? '?'}×${item.upscaledHeight ?? '?'} px</div>
         </div>
-        <button class="result-download" data-src="${item.resultSrc}" data-name="${baseName}_upscaled.png">Save</button>
+        <button class="result-download" data-src="${item.resultSrc}" data-name="${item.file.name.replace(/\.[^.]+$/, '')}_upscaled.png">Save</button>
       </div>
     `;
     resultsGrid.appendChild(card);
@@ -144,18 +150,6 @@ function renderResults() {
     btn.addEventListener('click', () => {
       const el = btn as HTMLElement;
       downloadFile(el.dataset.src || '', el.dataset.name || 'upscaled.png');
-    });
-  });
-
-  // Bind comparison slider on thumbnail click
-  resultsGrid.querySelectorAll('.result-thumb-wrapper').forEach((wrapper, i) => {
-    wrapper.addEventListener('click', () => {
-      const item = doneItems[i];
-      if (item.dataUrl && item.resultSrc) {
-        const origDims = `${item.originalWidth}×${item.originalHeight}`;
-        const upDims = `${item.upscaledWidth}×${item.upscaledHeight}`;
-        openCompare(item.dataUrl, item.resultSrc, item.file.name, origDims, upDims);
-      }
     });
   });
 
@@ -171,161 +165,27 @@ function downloadFile(src: string, name: string) {
 
 // --- Model initialization ---
 
-// Max input dim — keeps GPU textures within WebGL limits.
-// Model intermediate tensors are ~5x input. On most GPUs,
-// 256×256 input → 512×512 output stays safe (~600 MB GPU).
-// 512×512 input → 1024×1024 output can exceed 1.2 GB GPU.
-const MAX_INPUT_DIM = 256;
-
-// Downscale large images to fit GPU limits
-function prepareInput(img: HTMLImageElement | HTMLCanvasElement): HTMLCanvasElement {
-  const w = 'naturalWidth' in img ? img.naturalWidth : img.width;
-  const h = 'naturalHeight' in img ? img.naturalHeight : img.height;
-  if (w <= MAX_INPUT_DIM && h <= MAX_INPUT_DIM) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    c.getContext('2d')!.drawImage(img, 0, 0);
-    return c;
-  }
-  const scale = MAX_INPUT_DIM / Math.max(w, h);
-  const nw = Math.round(w * scale);
-  const nh = Math.round(h * scale);
-  console.log(`Downscaling: ${w}x${h} → ${nw}x${nh}`);
-  const c = document.createElement('canvas');
-  c.width = nw; c.height = nh;
-  c.getContext('2d')!.drawImage(img, 0, 0, nw, nh);
-  return c;
-}
-
-// Single 2× pass using execute() + tensor → canvas
-async function upscaleOnce(input: HTMLCanvasElement): Promise<HTMLCanvasElement> {
-  if (!upscaler) throw new Error('Upscaler not initialized');
-  console.log(`Upscale pass: ${input.width}x${input.height}`);
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let tensor: any;
-  try {
-    tensor = await (upscaler as any).execute(input, { output: 'tensor' });
-  } catch (err) {
-    console.error('GPU execution failed:', err);
-    throw new Error(
-      'GPU out of memory — try a smaller image or lower scale. '
-      + 'Close other tabs using WebGL and try again.'
-    );
-  }
-
-  const shape = tensor.shape as number[];
-  const dtype = tensor.dtype as string;
-  console.log(`Tensor shape: [${shape}], dtype: ${dtype}`);
-
-  // Handle both 3D [H,W,C] and 4D [B,H,W,C] tensor shapes
-  let h: number, w: number, ch: number;
-  if (shape.length === 4) {
-    [, h, w, ch] = shape;
-  } else {
-    [h, w, ch] = shape;
-  }
-
-  // Validate tensor dimensions before processing
-  if (w === 0 || h === 0 || ch === 0) {
-    tensor.dispose();
-    throw new Error(
-      `Invalid tensor dimensions: ${w}x${h}x${ch}. `
-      + 'The GPU may have run out of memory during upscaling.'
-    );
-  }
-
-  let raw: Float32Array | Uint8Array;
-  try {
-    raw = await tensor.data() as Float32Array | Uint8Array;
-  } catch (err) {
-    tensor.dispose();
-    console.error('Failed to read tensor data:', err);
-    throw new Error('Failed to read GPU tensor data — try a smaller image.');
-  }
-  tensor.dispose();
-
-  // Convert float32 [0,1] to uint8 [0,255]
-  let data: Uint8Array;
-  if (dtype === 'float32' || dtype === 'float16') {
-    data = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      data[i] = Math.round(Math.max(0, Math.min(1, raw[i])) * 255);
-    }
-  } else {
-    data = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Build RGBA ImageData
-  const rgba = new Uint8ClampedArray(w * h * 4);
-  if (ch === 4) {
-    rgba.set(data);
-  } else if (ch === 3) {
-    for (let i = 0, j = 0; i < data.length; i += 3, j += 4) {
-      rgba[j] = data[i];
-      rgba[j + 1] = data[i + 1];
-      rgba[j + 2] = data[i + 2];
-      rgba[j + 3] = 255;
-    }
-  }
-  ctx.putImageData(new ImageData(rgba, w, h), 0, 0);
-  console.log(`Output canvas: ${canvas.width}x${canvas.height}`);
-  return canvas;
-}
-
-// Upscale: cap input, then 1 pass (2×) or 2 passes (4×)
-async function upscaleImage(inputImg: HTMLImageElement | HTMLCanvasElement, scale: 2 | 4 = 2): Promise<string> {
-  if (!upscaler) throw new Error('Upscaler not initialized');
-  let current = prepareInput(inputImg);
-  const passes = scale === 4 ? 2 : 1;
-  for (let i = 0; i < passes; i++) {
-    console.log(`Pass ${i + 1}/${passes}...`);
-    current = await upscaleOnce(current);
-    if (i < passes - 1) {
-      // Cap intermediate result before next pass to avoid GPU overflow
-      current = prepareInput(current);
-    }
-  }
-  return current.toDataURL('image/png');
-}
-
 async function initUpscaler() {
   try {
     upscaler = new Upscaler();
 
-    // Check WebGL context health
+    // Quick sanity test
     const testCanvas = document.createElement('canvas');
-    const gl = testCanvas.getContext('webgl') as WebGLRenderingContext | null;
-    if (gl) {
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      const gpuRenderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown';
-      const maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-      console.log(`GPU: ${gpuRenderer}, max texture: ${maxTexSize}px`);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    }
-
-    // Test the model with a tiny canvas to verify it works
-    const testCanvas2 = document.createElement('canvas');
-    testCanvas2.width = 4;
-    testCanvas2.height = 4;
-    const ctx = testCanvas2.getContext('2d')!;
+    testCanvas.width = 4;
+    testCanvas.height = 4;
+    const ctx = testCanvas.getContext('2d')!;
     ctx.fillStyle = '#ff0000';
     ctx.fillRect(0, 0, 4, 4);
-    const testResult = (await upscaleOnce(testCanvas2)).toDataURL('image/png');
+    const testDataUrl = await (upscaler as any).upscale(testCanvas);
     const testImg = new Image();
     await new Promise<void>((resolve, reject) => {
       testImg.onload = () => resolve();
       testImg.onerror = () => reject(new Error('Failed to load test result'));
-      testImg.src = testResult;
+      testImg.src = testDataUrl;
     });
     console.log(`Model test: input 4x4, output ${testImg.naturalWidth}x${testImg.naturalHeight}`);
     if (testImg.naturalWidth <= 4 || testImg.naturalHeight <= 4) {
-      throw new Error('Model test did not upscale — output dimensions same as input');
+      throw new Error('Model test did not upscale');
     }
     modelLoaded = true;
     modelStatus.classList.add('ready');
@@ -337,6 +197,52 @@ async function initUpscaler() {
     modelStatus.innerHTML = '✕ Failed to load model';
     showError('Failed to load AI model. Please refresh and try again.');
   }
+}
+
+// --- Upscale using built-in API ---
+
+// Max input dim to keep GPU textures safe
+const MAX_INPUT_DIM = 256;
+
+async function upscaleImage(img: HTMLImageElement, scale: 2 | 4 = 2): Promise<string> {
+  if (!upscaler) throw new Error('Upscaler not initialized');
+
+  // Draw image to canvas, capping dimensions for GPU safety
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const canvas = document.createElement('canvas');
+  if (Math.max(w, h) > MAX_INPUT_DIM) {
+    const s = MAX_INPUT_DIM / Math.max(w, h);
+    canvas.width = Math.round(w * s);
+    canvas.height = Math.round(h * s);
+    console.log(`Downscaling: ${w}x${h} → ${canvas.width}x${canvas.height}`);
+  } else {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  // Use built-in upscale API (handles tensor conversion correctly)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const result: string = await (upscaler as any).upscale(canvas);
+
+  // For 4x, upscale the result again
+  if (scale === 4) {
+    const img2 = new Image();
+    await new Promise<void>((resolve) => {
+      img2.onload = () => resolve();
+      img2.src = result;
+    });
+    const canvas2 = document.createElement('canvas');
+    canvas2.width = img2.naturalWidth;
+    canvas2.height = img2.naturalHeight;
+    canvas2.getContext('2d')!.drawImage(img2, 0, 0);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return await (upscaler as any).upscale(canvas2);
+  }
+
+  return result;
 }
 
 // --- File handling ---
@@ -422,14 +328,13 @@ async function upscaleAll() {
       item.originalHeight = img.naturalHeight;
 
       console.log(`Upscaling "${item.file.name}" (${img.naturalWidth}x${img.naturalHeight}) at ${selectedScale}x`);
-      const upscaledSrc = await upscaleImage(img, selectedScale);
-      console.log(`Upscale result: ${typeof upscaledSrc}, length: ${String(upscaledSrc).length}`);
-      const finalSrc = upscaledSrc;
+      const resultSrc = await upscaleImage(img, selectedScale);
+      console.log(`Upscale result: ${typeof resultSrc}, length: ${resultSrc.length}`);
 
-      item.resultSrc = finalSrc;
+      item.resultSrc = resultSrc;
       item.status = 'done';
 
-      // Get upscaled dimensions from a temp image
+      // Get upscaled dimensions
       await new Promise<void>((resolve) => {
         const tempImg = new Image();
         tempImg.onload = () => {
@@ -438,14 +343,8 @@ async function upscaleAll() {
           console.log(`Upscale verified: ${item.originalWidth}x${item.originalHeight} → ${tempImg.naturalWidth}x${tempImg.naturalHeight}`);
           resolve();
         };
-        tempImg.src = finalSrc;
+        tempImg.src = resultSrc;
       });
-      // If image was downscaled for GPU, adjust original to reflect what was actually processed
-      if (item.upscaledWidth && item.originalWidth! > MAX_INPUT_DIM) {
-        const inputScale = MAX_INPUT_DIM / Math.max(item.originalWidth!, item.originalHeight!);
-        item.originalWidth = Math.round(item.originalWidth! * inputScale);
-        item.originalHeight = Math.round(item.originalHeight! * inputScale);
-      }
     } catch (err) {
       console.error(`Failed to upscale "${item.file.name}":`, err);
       item.status = 'error';
@@ -533,7 +432,7 @@ downloadAllBtn.addEventListener('click', () => {
     const baseName = item.file.name.replace(/\.[^.]+$/, '');
     setTimeout(() => {
       downloadFile(item.resultSrc || '', `${baseName}_upscaled.png`);
-    }, i * 300); // Stagger downloads
+    }, i * 300);
   });
 });
 
@@ -555,7 +454,6 @@ function initDragReorder() {
     el.addEventListener('dragend', () => {
       el.classList.remove('dragging');
       dragSrcIndex = null;
-      // Remove all drag-over indicators
       queueList.querySelectorAll('.queue-item').forEach((item) => {
         item.classList.remove('drag-over-top', 'drag-over-bottom');
       });
@@ -586,12 +484,10 @@ function initDragReorder() {
       const targetIndex = parseInt((el as HTMLElement).dataset.index || '0');
       if (dragSrcIndex === targetIndex) return;
 
-      // Only reorder pending items
       const srcItem = queue[dragSrcIndex];
       const targetItem = queue[targetIndex];
       if (srcItem.status !== 'pending' || targetItem.status !== 'pending') return;
 
-      // Reorder queue
       const rect = el.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
       const insertBefore = de.clientY < midY;
@@ -607,148 +503,6 @@ function initDragReorder() {
   });
 }
 
-// --- Comparison slider ---
-const compareOverlay = document.getElementById('compareOverlay') as HTMLElement;
-const compareClose = document.getElementById('compareClose') as HTMLButtonElement;
-const compareContainer = document.getElementById('compareContainer') as HTMLElement;
-const compareBefore = document.getElementById('compareBefore') as HTMLImageElement;
-const compareAfter = document.getElementById('compareAfter') as HTMLImageElement;
-
-const compareHandle = document.getElementById('compareHandle') as HTMLElement;
-const compareTitle = document.getElementById('compareTitle') as HTMLElement;
-
-function openCompare(originalSrc: string, upscaledSrc: string, name: string, origDims?: string, upDims?: string) {
-  compareBefore.src = originalSrc;
-  compareAfter.src = upscaledSrc;
-  compareTitle.textContent = name + (origDims && upDims ? ` — ${origDims} → ${upDims}` : '');
-  compareHandle.style.left = '50%';
-  compareBefore.style.clipPath = 'inset(0 50% 0 0)';
-  // Reset zoom
-  const zoomSlider = document.getElementById('compareZoom') as HTMLInputElement;
-  const zoomVal = document.getElementById('compareZoomValue') as HTMLElement;
-  zoomSlider.value = '100';
-  zoomVal.textContent = '100%';
-  compareContainer.style.transform = '';
-  compareContainer.style.transformOrigin = 'center center';
-  // Reset zoom hint
-  const hint = document.getElementById('compareZoomHint');
-  if (hint) hint.style.opacity = '1';
-  compareOverlay.classList.remove('hidden');
-  document.body.style.overflow = 'hidden';
-}
-
-function closeCompare() {
-  compareOverlay.classList.add('hidden');
-  document.body.style.overflow = '';
-  // Reset pan and zoom
-  compareContainer.style.transform = '';
-  const zoomSlider = document.getElementById('compareZoom') as HTMLInputElement;
-  const zoomVal = document.getElementById('compareZoomValue') as HTMLElement;
-  zoomSlider.value = '100';
-  zoomVal.textContent = '100%';
-  panX = 0;
-  panY = 0;
-}
-// Pan state
-let panX = 0;
-let panY = 0;
-let panStartX = 0;
-let panStartY = 0;
-let isPanning = false;
-
-function isZoomedIn(): boolean {
-  const zoom = parseInt(compareZoom.value);
-  return zoom > 100;
-}
-
-function updatePanTransform() {
-  compareContainer.style.transformOrigin = 'center center';
-  const zoom = parseInt(compareZoom.value);
-  const scale = zoom / 100;
-  compareContainer.style.transform = `scale(${scale}) translate(${panX}px, ${panY}px)`;
-}
-
-function initCompareDrag() {
-  let isDragging = false;
-
-  function updatePosition(clientX: number) {
-    const rect = compareContainer.getBoundingClientRect();
-    let x = ((clientX - rect.left) / rect.width) * 100;
-    x = Math.max(2, Math.min(98, x));
-    compareBefore.style.clipPath = `inset(0 ${100 - x}% 0 0)`;
-    compareHandle.style.left = `${x}%`;
-  }
-
-  compareContainer.addEventListener('mousedown', (e) => {
-    if (isZoomedIn()) {
-      // Pan mode when zoomed
-      isPanning = true;
-      panStartX = e.clientX - panX;
-      panStartY = e.clientY - panY;
-      compareContainer.style.cursor = 'grabbing';
-      e.preventDefault();
-    } else {
-      isDragging = true;
-      updatePosition(e.clientX);
-    }
-  });
-
-  window.addEventListener('mousemove', (e) => {
-    if (isPanning) {
-      panX = e.clientX - panStartX;
-      panY = e.clientY - panStartY;
-      updatePanTransform();
-    } else if (isDragging) {
-      e.preventDefault();
-      updatePosition(e.clientX);
-    }
-  });
-
-  window.addEventListener('mouseup', () => {
-    isDragging = false;
-    isPanning = false;
-    compareContainer.style.cursor = isZoomedIn() ? 'grab' : 'col-resize';
-  });
-
-  // Touch support
-  compareContainer.addEventListener('touchstart', (e) => {
-    if (isZoomedIn()) {
-      isPanning = true;
-      panStartX = e.touches[0].clientX - panX;
-      panStartY = e.touches[0].clientY - panY;
-    } else {
-      isDragging = true;
-      updatePosition(e.touches[0].clientX);
-    }
-  }, { passive: true });
-
-  window.addEventListener('touchmove', (e) => {
-    if (isPanning) {
-      panX = e.touches[0].clientX - panStartX;
-      panY = e.touches[0].clientY - panStartY;
-      updatePanTransform();
-    } else if (isDragging) {
-      updatePosition(e.touches[0].clientX);
-    }
-  }, { passive: true });
-
-  window.addEventListener('touchend', () => {
-    isDragging = false;
-    isPanning = false;
-  });
-}
-
-compareClose.addEventListener('click', closeCompare);
-compareOverlay.addEventListener('click', (e) => {
-  if (e.target === compareOverlay) closeCompare();
-});
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeCompare();
-});
-
-initCompareDrag();
-
 // --- Scale buttons ---
 const scaleButtons = document.getElementById('scaleButtons') as HTMLElement;
 scaleButtons.addEventListener('click', (e) => {
@@ -759,27 +513,6 @@ scaleButtons.addEventListener('click', (e) => {
   selectedScale = parseInt(btn.dataset.scale || '2') as 2 | 4;
 });
 
-// --- Compare zoom ---
-const compareZoom = document.getElementById('compareZoom') as HTMLInputElement;
-const compareZoomValue = document.getElementById('compareZoomValue') as HTMLElement;
-
-compareZoom.addEventListener('input', (e) => {
-  e.stopPropagation();
-  const zoom = parseInt(compareZoom.value);
-  compareZoomValue.textContent = `${zoom}%`;
-  // Hide zoom hint after first interaction
-  const hint = document.getElementById('compareZoomHint');
-  if (hint) hint.style.opacity = '0';
-  // Reset pan when zoom changes
-  panX = 0;
-  panY = 0;
-  updatePanTransform();
-  // Update cursor
-  compareContainer.style.cursor = zoom > 100 ? 'grab' : 'col-resize';
-});
-compareZoom.addEventListener('mousedown', (e) => e.stopPropagation());
-compareZoom.addEventListener('touchstart', (e) => e.stopPropagation());
-
 // --- TNG button ---
 const tngBtn = document.getElementById('tngBtn') as HTMLButtonElement;
 const tngNumber = document.getElementById('tngNumber') as HTMLElement;
@@ -789,12 +522,10 @@ tngBtn.addEventListener('click', () => {
   const isHidden = tngNumber.classList.contains('hidden');
   if (isHidden) {
     tngNumber.classList.remove('hidden');
-    // Auto copy to clipboard
     navigator.clipboard.writeText('131853354999').then(() => {
       tngCopied.classList.add('show');
       setTimeout(() => tngCopied.classList.remove('show'), 2000);
     }).catch(() => {
-      // Fallback for older browsers
       const range = document.createRange();
       range.selectNodeContents(tngNumber.querySelector('.tng-number-text')!);
       const sel = window.getSelection();
