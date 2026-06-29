@@ -36,7 +36,7 @@ interface QueuedImage {
   upscaledHeight?: number;
 }
 
-let upscaler: Upscaler | null = null;
+let upscaler: InstanceType<typeof Upscaler> | null = null;
 let modelLoaded = false;
 let queue: QueuedImage[] = [];
 let nextId = 0;
@@ -210,8 +210,7 @@ async function upscaleOnce(input: HTMLCanvasElement): Promise<HTMLCanvasElement>
     console.error('GPU execution failed:', err);
     throw new Error(
       'GPU out of memory — try a smaller image or lower scale. '
-      + 'Close other tabs using WebGL and try again.',
-      { cause: err }
+      + 'Close other tabs using WebGL and try again.'
     );
   }
 
@@ -236,9 +235,9 @@ async function upscaleOnce(input: HTMLCanvasElement): Promise<HTMLCanvasElement>
     );
   }
 
-  let raw: ArrayBufferView;
+  let raw: Float32Array | Uint8Array;
   try {
-    raw = await tensor.data();
+    raw = await tensor.data() as Float32Array | Uint8Array;
   } catch (err) {
     tensor.dispose();
     console.error('Failed to read tensor data:', err);
@@ -251,7 +250,7 @@ async function upscaleOnce(input: HTMLCanvasElement): Promise<HTMLCanvasElement>
   if (dtype === 'float32' || dtype === 'float16') {
     data = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) {
-      data[i] = Math.round(Math.max(0, Math.min(1, (raw as Float32Array)[i])) * 255);
+      data[i] = Math.round(Math.max(0, Math.min(1, raw[i])) * 255);
     }
   } else {
     data = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -301,7 +300,7 @@ async function initUpscaler() {
 
     // Check WebGL context health
     const testCanvas = document.createElement('canvas');
-    const gl = testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
+    const gl = testCanvas.getContext('webgl') as WebGLRenderingContext | null;
     if (gl) {
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');
       const gpuRenderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown';
@@ -494,8 +493,9 @@ dropZone.addEventListener('dragleave', () => {
 dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
-  if (e.dataTransfer?.files.length) {
-    addFiles(e.dataTransfer.files);
+  const de = e as DragEvent;
+  if (de.dataTransfer?.files.length) {
+    addFiles(de.dataTransfer.files);
   }
 });
 
@@ -549,7 +549,7 @@ function initDragReorder() {
     el.addEventListener('dragstart', (e) => {
       dragSrcIndex = parseInt((el as HTMLElement).dataset.index || '0');
       el.classList.add('dragging');
-      e.dataTransfer!.effectAllowed = 'move';
+      (e as DragEvent).dataTransfer!.effectAllowed = 'move';
     });
 
     el.addEventListener('dragend', () => {
@@ -563,13 +563,14 @@ function initDragReorder() {
 
     el.addEventListener('dragover', (e) => {
       e.preventDefault();
-      e.dataTransfer!.dropEffect = 'move';
+      const de = e as DragEvent;
+      de.dataTransfer!.dropEffect = 'move';
       const targetIdx = parseInt((el as HTMLElement).dataset.index || '0');
       const canDrop = dragSrcIndex !== null && queue[targetIdx]?.status === 'pending' && queue[dragSrcIndex]?.status === 'pending';
       const rect = el.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
-      el.classList.toggle('drag-over-top', canDrop && e.clientY < midY);
-      el.classList.toggle('drag-over-bottom', canDrop && e.clientY >= midY);
+      el.classList.toggle('drag-over-top', canDrop && de.clientY < midY);
+      el.classList.toggle('drag-over-bottom', canDrop && de.clientY >= midY);
     });
 
     el.addEventListener('dragleave', () => {
@@ -578,6 +579,7 @@ function initDragReorder() {
 
     el.addEventListener('drop', (e) => {
       e.preventDefault();
+      const de = e as DragEvent;
       el.classList.remove('drag-over-top', 'drag-over-bottom');
       if (dragSrcIndex === null) return;
 
@@ -592,7 +594,7 @@ function initDragReorder() {
       // Reorder queue
       const rect = el.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
-      const insertBefore = e.clientY < midY;
+      const insertBefore = de.clientY < midY;
 
       const movedItem = queue.splice(dragSrcIndex, 1)[0];
       let newIndex = targetIndex;
